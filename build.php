@@ -1,4 +1,6 @@
 <?php
+// Copyright © 2016-2026 Localzet Group. All rights reserved.
+// SPDX-License-Identifier: AGPL-3.0-or-later
 
 // Входные данные
 $input_dir = null;
@@ -26,10 +28,53 @@ if (ini_get('phar.readonly'))
     throw new RuntimeException("В конфигурации php включен параметр 'phar.readonly'! Для сборки отключите его или повторите команду с флагом: 'php -d phar.readonly=0 {command}'");
 if ($input_stub && !file_exists($input_stub))
     throw new RuntimeException('Файл инициализации (build.phar_stub) не существует');
-if ($phar_file && file_exists($phar_file)) unlink($phar_file);
 if (!in_array($algorithm, [Phar::MD5, Phar::SHA1, Phar::SHA256, Phar::SHA512, Phar::OPENSSL]))
     throw new RuntimeException('Доступные алгоритмы подписи: Phar::MD5, Phar::SHA1, Phar::SHA256, Phar::SHA512, и Phar::OPENSSL.');
 
+require_once __DIR__ . '/RuntimeDownloader.php';
+require_once __DIR__ . '/RuntimeManifest.php';
+
+$php_version = (float)max($php_version, 8.0);
+$php_version = (float)min($php_version, 8.2);
+$php_version = number_format($php_version, 1, '.', '');
+$supportZip = class_exists(ZipArchive::class);
+$microFilename = $supportZip ? "php-$php_version-micro.zip" : "php-$php_version-micro";
+$microFile = __DIR__ . "/$microFilename";
+$expectedSha256 = (new RuntimeManifest(__DIR__ . '/runtime-manifest.json'))->sha256For($microFilename);
+if (is_file($microFile)) {
+    RuntimeDownloader::verifyFile($microFile, $expectedSha256);
+    echo "Импорт $microFilename ...";
+} else {
+    echo "Загрузка $microFilename ...";
+    $lastPercent = -1;
+    $progress = static function (int $received, int $total) use (&$lastPercent): void {
+        $percent = (int)floor($received * 100 / $total);
+        if ($percent === $lastPercent) {
+            return;
+        }
+
+        echo '[' . str_pad('', $percent, '=') . '>' . str_pad('', 100 - $percent) . "$percent%]";
+        echo $percent < 100 ? "\r" : "\n";
+        $lastPercent = $percent;
+    };
+
+    try {
+        (new RuntimeDownloader())->download(
+            $php_cdn,
+            443,
+            "/php/$microFilename",
+            $microFile,
+            $expectedSha256,
+            null,
+            $progress,
+        );
+    } catch (Throwable $exception) {
+        fwrite(STDERR, "Ошибка загрузки $microFilename: {$exception->getMessage()}" . PHP_EOL);
+        exit(1);
+    }
+}
+
+if ($phar_file && file_exists($phar_file)) unlink($phar_file);
 
 echo 'Инициализация PHAR ...';
 $phar = new Phar($phar_file, 0, $phar_alias);
@@ -75,57 +120,4 @@ echo 'Запись стартера завершена';
 
 $phar->stopBuffering();
 unset($phar, $stub, $input_stub, $phar_alias);
-
-echo 'Инициализация бинарника ...';
-$php_version = (float)max($php_version, 8.0);
-$php_version = (float)min($php_version, 8.2);
-
-$supportZip = class_exists(ZipArchive::class);
-$microFilename = $supportZip ? "php-$php_version-micro.zip" : "php-$php_version-micro";
-$microFile = __DIR__ . "/$microFilename";
-
-if (!is_file($microFile)) {
-    echo "Загрузка $microFilename ...";
-    $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
-    $client = @stream_socket_client("ssl://$php_cdn:443", $errno, $errstr, 30, STREAM_CLIENT_CONNECT, $context);
-    unset($context);
-
-    if (!$client) exit("Ошибка подключения: ($errno) $errstr");
-
-    fwrite($client, "GET /php/$microFilename HTTP/1.1\r\nAccept: text/html\r\nHost: $php_cdn\r\nUser-Agent: localzet/Console\r\n\r\n");
-    $file = fopen($microFile, 'w');
-    $lastPercent = $bodyLength = 0;
-    while (!feof($client)) {
-        $buffer = fread($client, 65535);
-        if ($buffer === false) exit("Ошибка чтения данных: $php_errormsg");
-
-        if ($bodyLength) fwrite($file, $buffer);
-        else if ($pos = strpos($buffer, "\r\n\r\n")) {
-            if (!preg_match('/Content-Length: (\d+)\r\n/', $buffer, $match)) exit("Ошибка загрузки php-$php_version-micro.zip");
-
-            $firstLine = substr($buffer, 9, strpos($buffer, "\r\n") - 9);
-            if (!str_contains($buffer, '200 '))  exit("Ошибка загрузки php-$php_version-micro.zip, $firstLine");
-
-            $bodyLength = (int)$match[1];
-            fwrite($file, substr($buffer, $pos + 4));
-        }
-
-        $receiveLength = ftell($file);
-        $percent = ceil($receiveLength * 100 / $bodyLength);
-        if ($percent != $lastPercent) {
-            echo '[' . str_pad('', (int)$percent, '=') . '>' . str_pad('', 100 - (int)$percent) . "$percent%]";
-            echo $percent < 100 ? "\r" : "\n";
-        }
-
-        $lastPercent = $percent;
-        if ($bodyLength && $receiveLength >= $bodyLength) {
-            break;
-        }
-    }
-    fclose($file);
-    fclose($client);
-    unset($client, $lastPercent, $bodyLength);
-} else {
-    echo "Импорт $microFilename ...";
-}
-unset($version, $microFilename);
+unset($version, $microFilename, $microFile, $expectedSha256, $progress);
