@@ -1,5 +1,7 @@
 <?php
 
+require_once __DIR__ . '/RuntimeDownloader.php';
+
 // Входные данные
 $input_dir = null;
 $input_stub = __DIR__ . '/stub.php';
@@ -19,6 +21,7 @@ $exclude_files = [];
 // Параметры бинарника
 $php_version = 8.2;
 $php_cdn = 'static.zorin.cloud';
+$micro_sha256 = RuntimeDownloader::normalizeDigest(getenv('LOCALZET_PHP_MICRO_SHA256') ?: null);
 
 if (!class_exists(Phar::class, false))
     throw new RuntimeException("Для сборки пакета требуется расширение PHAR");
@@ -86,46 +89,11 @@ $microFile = __DIR__ . "/$microFilename";
 
 if (!is_file($microFile)) {
     echo "Загрузка $microFilename ...";
-    $context = stream_context_create(['ssl' => ['verify_peer' => false, 'verify_peer_name' => false]]);
-    $client = @stream_socket_client("ssl://$php_cdn:443", $errno, $errstr, 30, STREAM_CLIENT_CONNECT, $context);
-    unset($context);
-
-    if (!$client) exit("Ошибка подключения: ($errno) $errstr");
-
-    fwrite($client, "GET /php/$microFilename HTTP/1.1\r\nAccept: text/html\r\nHost: $php_cdn\r\nUser-Agent: localzet/Console\r\n\r\n");
-    $file = fopen($microFile, 'w');
-    $lastPercent = $bodyLength = 0;
-    while (!feof($client)) {
-        $buffer = fread($client, 65535);
-        if ($buffer === false) exit("Ошибка чтения данных: $php_errormsg");
-
-        if ($bodyLength) fwrite($file, $buffer);
-        else if ($pos = strpos($buffer, "\r\n\r\n")) {
-            if (!preg_match('/Content-Length: (\d+)\r\n/', $buffer, $match)) exit("Ошибка загрузки php-$php_version-micro.zip");
-
-            $firstLine = substr($buffer, 9, strpos($buffer, "\r\n") - 9);
-            if (!str_contains($buffer, '200 '))  exit("Ошибка загрузки php-$php_version-micro.zip, $firstLine");
-
-            $bodyLength = (int)$match[1];
-            fwrite($file, substr($buffer, $pos + 4));
-        }
-
-        $receiveLength = ftell($file);
-        $percent = ceil($receiveLength * 100 / $bodyLength);
-        if ($percent != $lastPercent) {
-            echo '[' . str_pad('', (int)$percent, '=') . '>' . str_pad('', 100 - (int)$percent) . "$percent%]";
-            echo $percent < 100 ? "\r" : "\n";
-        }
-
-        $lastPercent = $percent;
-        if ($bodyLength && $receiveLength >= $bodyLength) {
-            break;
-        }
-    }
-    fclose($file);
-    fclose($client);
-    unset($client, $lastPercent, $bodyLength);
+    $microUrl = "https://$php_cdn/php/$microFilename";
+    RuntimeDownloader::ensureFile($microUrl, $microFile, $micro_sha256);
+    RuntimeDownloader::verifyFile($microFile, $micro_sha256);
 } else {
-    echo "Импорт $microFilename ...";
+    echo "Проверка $microFilename ...";
+    RuntimeDownloader::verifyFile($microFile, $micro_sha256);
 }
-unset($version, $microFilename);
+unset($version, $microFilename, $microUrl, $micro_sha256);
