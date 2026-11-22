@@ -29,6 +29,8 @@ php tests/runtime-downloader.php
 
 Тестам нужны PHP CLI с Phar, OpenSSL, `pcntl`, `proc_open` и CLI-утилита OpenSSL. GitHub Actions запускает их на PHP 8.4 и 8.5.
 
+Workflow запускается при push, создании pull request и вручную. Токен имеет только право чтения содержимого репозитория, а оба внешних action закреплены за полными commit SHA.
+
 Перед изменениями прочитайте [`CONTRIBUTING.ru.md`](CONTRIBUTING.ru.md). Порядок закрытого сообщения об уязвимости приведён в [`SECURITY.ru.md`](SECURITY.ru.md).
 
 ## Лицензия

@@ -29,6 +29,8 @@ php tests/runtime-downloader.php
 
 The test runner needs PHP CLI with Phar, OpenSSL, `pcntl`, `proc_open`, and the OpenSSL command-line tool. GitHub Actions runs it on PHP 8.4 and 8.5.
 
+The workflow runs on pushes, pull requests, and manual dispatch. Its token has read-only repository access, and both external actions are pinned to full commit SHAs.
+
 See [`CONTRIBUTING.md`](CONTRIBUTING.md) before proposing changes and [`SECURITY.md`](SECURITY.md) to report a vulnerability.
 
 ## License
